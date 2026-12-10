@@ -1,6 +1,6 @@
 # FarAlpha Intern Assignment -- Flask + MongoDB on Kubernetes
 
-> **Status:** Live Minikube deployment, API, MongoDB persistence, and HPA scale-up/scale-down were verified on 2026-12-10. The earlier screenshots show incomplete attempts; the successful live results are recorded in the testing summary below.
+> **Status:** Deployment uses the published Docker Hub image. API, persistence, and HPA results are recorded with new terminal screenshots in `Screenshots/`.
 
 ## 1. Project overview
 
@@ -95,9 +95,9 @@ docker login
 docker push sahil7250/flask-mongodb-app:v1
 ```
 
-**Current local image reference:** `flask-mongodb-app:local`\
-**Docker image pull policy:** `Never` (local Minikube testing)\
-**Registry image and repository URL:** To be added after the image is pushed.
+**Deployment image:** `sahil7250/flask-mongodb-app:v1`\
+**Docker image pull policy:** `Always` (pull from Docker Hub during pod startup)\
+**Docker Hub repository:** <https://hub.docker.com/r/sahil7250/flask-mongodb-app>
 
 ## 6. Start Minikube
 
@@ -157,9 +157,6 @@ Expected checks (confirm with your own output): - MongoDB pod reaches
 Service is `ClusterIP`.
 
 ## 9. Deploy Flask
-
-Before applying, update the image in `kubernetes/flask-deployment.yaml`
-to your actual registry image.
 
 Apply:
 
@@ -279,35 +276,36 @@ with an appropriate sustained load.
 
 ### Autoscaling results (live Minikube run, 2026-12-10)
 
-The earlier screenshots are only baseline evidence and do not show this load
-test. In the live cluster, a BusyBox pod repeatedly requested the Flask root
-endpoint. `kubectl describe hpa flask-hpa` recorded successful rescale events
-to 4 and then 5 replicas because CPU utilization was above target, followed
-by rescale events to 4 and then the minimum of 2 when metrics fell below
-target. After stopping a later load run, the HPA reported `0%/70%` and the
-Deployment returned to `2/2` ready replicas. This verifies both scale-up and
-scale-down. The exact peak CPU percentage was not captured; HPA events record
-that it exceeded the 70% target.
+Four in-cluster request generators sent concurrent requests to the Flask
+Service. The live HPA watch showed `102%/70%` (205m against a 200m CPU
+request) while replicas increased from 2 to 3; the HPA event log records a
+further increase to 4. After the generators were stopped and the scale-down
+stabilization window elapsed, the HPA returned to 2 replicas at `0%/70%`.
+The screenshots in `Screenshots/` show these outputs with the system clock.
 
 | Test phase | Observed CPU utilization | Current replicas | Desired replicas | Result |
 |---|---:|---:|---:|---|
 | Before load | 0% / 70% target | 2 | 2 | Metrics available; baseline |
-| During sustained load | Above 70% (HPA event reason); exact peak not captured | 5 | 5 | Scaled from 2 to 4 to 5; maximum reached |
-| After load stopped | Below target; then 0% / 70% | 2 | 2 | Scaled back to minimum; all 2 replicas ready |
+| During sustained load | 102% / 70% target (205m / 200m request) | 2 to 3, then 4 | 3, then 4 | Above target; scale-up recorded |
+| After load stopped | 0% / 70% target | 2 | 2 | All 2 replicas ready |
 
 The load used for the recorded run was generated inside the cluster. After
-deploying the application, start this pod and watch `kubectl get hpa -w` and
-`kubectl get pods -w` in separate terminals:
+deploying the application, run four BusyBox generators, then watch
+`kubectl get hpa -w` and `kubectl get pods -w` in separate terminals:
 
 ``` powershell
-kubectl run hpa-load --image=busybox:1.36 --restart=Never -- sh -c "while true; do wget -q -O- http://flask-service:5000/ > /dev/null; done"
+1..4 | ForEach-Object {
+  $name = "hpa-load-$_"
+  kubectl run $name --image=busybox:1.36 --restart=Never -- sh -c "while true; do for i in 1 2 3 4 5 6 7 8; do wget -q -O /dev/null http://flask-service:5000/ & done; wait; done"
+}
+kubectl get hpa flask-hpa -w
 kubectl describe hpa flask-hpa
 kubectl top pods
 ```
 
-Stop the load with `kubectl delete pod hpa-load`, then continue monitoring
-until the HPA returns to 2 replicas. HPA scale-down has a stabilization
-window, so it may take several minutes. Confirm the result with
+Stop the load with `kubectl delete pod hpa-load-1 hpa-load-2 hpa-load-3 hpa-load-4`,
+then continue monitoring until the HPA returns to 2 replicas. HPA scale-down
+has a stabilization window, so it may take several minutes. Confirm the result with
 `kubectl get hpa flask-hpa` and `kubectl get deployment flask-app`; a load
 command alone is not proof that scaling occurred.
 
@@ -389,19 +387,26 @@ Complete or revise these notes to match the resources actually deployed:
 | Insert document | PowerShell `POST /data` through port-forward | Passed; returned `Data inserted` (HTTP 201). |
 | Retrieve documents | PowerShell `GET /data` through port-forward | Passed; returned the posted document. |
 | MongoDB authentication | Flask-to-MongoDB request | Passed; successful insert and read used the authenticated connection. |
-| MongoDB persistence | Delete `mongodb-0`, compare a record before and after | Passed; `persistence-check-2026-12-10T05-45-IST` was present before and after pod recreation. |
-| HPA metrics | `kubectl top pods`; `kubectl get hpa` | Passed; metrics available. Observed up to 138m per Flask pod during load; HPA target is 140m (70% of 200m request). |
-| HPA scale-up | BusyBox request loop | Passed; HPA events show 2→4→5 replicas when CPU was above target. |
-| HPA scale-down | Stop load and monitor replicas | Passed; events show 5→4→2. After the subsequent load was stopped, HPA showed `0%/70%` and Deployment `2/2` ready. |
+| MongoDB persistence | Delete `mongodb-0`, compare a record before and after | Passed; `review-evidence-2026-12-10-1022` appeared before and after pod recreation. |
+| HPA metrics | `kubectl get hpa`; `kubectl top pods` | Passed; observed `102%/70%` (205m/200m request) under load. |
+| HPA scale-up | Four BusyBox request generators and `kubectl get hpa -w` | Passed; watch showed replicas increase from 2 to 3 above target; HPA events recorded scaling to 4. |
+| HPA scale-down | Stop all generators and monitor replicas | Passed; HPA events recorded scaling down to 2; final Deployment was 2/2 ready at `0%/70%`. |
 | Resource metrics | `kubectl top nodes` and `kubectl top pods` | Passed; screenshots and live `kubectl top pods` returned resource metrics. |
+
+Evidence screenshots:
+
+- [Docker Hub image rollout](Screenshots/dockerhub-image-rollout.png)
+- [API and MongoDB persistence](Screenshots/api-and-mongodb-persistence.png)
+- [HPA live scale-up watch](Screenshots/hpa-scale-up-watch.png)
+- [HPA scale-up and scale-down events](Screenshots/hpa-rescale-events.png)
+- [HPA final state after load stopped](Screenshots/hpa-scale-down-final.png)
 
 **Issues encountered and resolutions:**
 - **Issue:** HPA initially showed `<unknown>` CPU utilization.
 - **Cause:** Metrics-server was not configured and could not verify the Minikube kubelet TLS certificate.
 - **Resolution:** The screenshots later show metrics-server installed and numeric HPA metrics available. Record the exact configuration used from the cluster before documenting a specific flag; the screenshots alone do not establish it.
-- **Issue:** The initial local image could not be pulled.
-- **Cause:** The Deployment referenced a placeholder or remote image and did not use the local Minikube image.
-- **Resolution:** Built `flask-mongodb-app:local`, imported it into the Minikube node, set `imagePullPolicy: Never`, and completed the rollout.
+- **Issue:** The Deployment previously used a local-only image.
+- **Resolution:** Updated the Deployment to use `sahil7250/flask-mongodb-app:v1` with `imagePullPolicy: Always` and rolled it out from Docker Hub.
 
 ## 17. Cleanup
 

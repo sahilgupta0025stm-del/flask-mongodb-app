@@ -15,8 +15,8 @@ spec:
     spec:
       containers:
         - name: flask
-          image: flask-mongodb-app:local
-          imagePullPolicy: Never
+          image: sahil7250/flask-mongodb-app:v1
+          imagePullPolicy: Always
           ports:
             - containerPort: 5000
           env:
