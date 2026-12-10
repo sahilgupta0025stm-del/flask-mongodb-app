@@ -323,22 +323,17 @@ with an appropriate sustained load.
 
 ### Autoscaling evidence status (2026-12-10)
 
-The supplied terminal captures show Flask pods increasing from 2 to 4, HPA
-events recording successful resizes to 3 and 4 because CPU utilization was
-above target, Deployment events scaling the ReplicaSet back from 4 to 2, and
-a final HPA state of 2 replicas. The HPA description capture reports a later
-sample of `65% (131m) / 70%`; it does not show a live `kubectl get hpa -w`
-sample above 70% at the moment replicas increased. Therefore the screenshots
-support that scale-up and scale-down events occurred, but do not satisfy the
-requested live-watch evidence of CPU above 70% while replicas rise. Do not
-report a peak of 166% or 5 replicas from the replacement screenshots.
-
-The supplied screenshot crops do not show the system clock. Recapture them
-with the clock visible if the reviewer requires that detail.
+The supplied HPA watch shows CPU reaching `102%/70%` and replicas increasing
+from 2 to 3 and then 4. HPA events record successful resizes above target;
+Deployment events show a later scale-down from 4 to 2, and the final HPA
+capture shows 2 replicas. The watch image includes explanatory text and
+placeholders around the terminal commands, and the supplied screenshot crops
+do not show the system clock. Recapture the watch as a plain terminal
+screenshot with the clock visible to meet the reviewer's evidence format.
 
 | Test phase | Evidence in supplied captures | Result |
 |---|---|---|
-| Scale-up | Pod watch shows new pods; HPA events record scale-up to 3 and 4 above target | Scale-up events visible; live CPU-above-70 watch still needed |
+| Scale-up | HPA watch shows 102% / 70% and replicas rising from 2 to 4 | Scale-up visible; recapture as a plain terminal screenshot with clock |
 | Scale-down | Deployment events show scale-down from 4 to 2; final HPA shows 2 replicas | Scale-down visible; recapture with clock if required |
 
 The load used for the recorded run was generated inside the cluster. After
@@ -451,8 +446,8 @@ Complete or revise these notes to match the resources actually deployed:
 | Per-document operations | GET and DELETE by ID | Passed; GET returned the record, DELETE returned `Data deleted`, and a later GET returned 404. |
 | Health checks | `/health/live` and `/health/ready` | Passed; liveness returned `alive` and MongoDB readiness returned `ready`. |
 | Container user | `kubectl exec deployment/flask-app -- id` | Passed; process runs as unprivileged `uid=999(app)`. |
-| HPA metrics | `kubectl get hpa`; `kubectl top pods` | HPA target is 70%; supplied scale-up event reports CPU above target, but no live sample above 70% is included. |
-| HPA scale-up | HPA events and `kubectl get pods -w` | Supplied captures show scale-up from 2 to 4 and HPA successful-rescale events; live HPA watch above 70% remains to be captured. |
+| HPA metrics | `kubectl get hpa -w`; `kubectl top pods` | Supplied watch shows `102%/70%` and replicas rising above 2; recapture without annotations and with the system clock visible. |
+| HPA scale-up | Four BusyBox request generators and HPA watch | Supplied watch shows replicas increase from 2 to 4 while CPU is above target. |
 | HPA scale-down | Deployment events and final `kubectl get hpa` | Supplied captures show scale-down from 4 to 2 and final 2 replicas. |
 | Resource metrics | `kubectl top nodes` and `kubectl top pods` | Passed; screenshots and live `kubectl top pods` returned resource metrics. |
 
