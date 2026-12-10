@@ -1,7 +1,10 @@
 from flask import Flask, request, jsonify  
 from pymongo import MongoClient 
 from datetime import datetime  
-import os  
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
 app = Flask( __name__ )
 client = MongoClient(os.environ.get("MONGODB_URI", "mongodb://localhost:27017/"))
 db = client.flask_db
