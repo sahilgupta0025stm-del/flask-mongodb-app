@@ -1,6 +1,6 @@
 # FarAlpha Intern Assignment -- Flask + MongoDB on Kubernetes
 
-> **Status:** Deployment and core API tests completed.
+> **Status:** Live Minikube deployment, API, MongoDB persistence, and HPA scale-up/scale-down were verified on 2026-12-10. The earlier screenshots show incomplete attempts; the successful live results are recorded in the testing summary below.
 
 ## 1. Project overview
 
@@ -183,8 +183,18 @@ Open <http://localhost:5000/>.
 
 ## 10. Test the API and MongoDB connection
 
-Keep the port-forward terminal running. In a second PowerShell window,
-send a POST request:
+Keep the port-forward terminal running. Run the following in a **PowerShell**
+terminal (not Command Prompt). `Invoke-RestMethod` is a PowerShell command;
+screenshots showing it entered at a `C:\...>` Command Prompt prove only that
+the command was unavailable there, not that the API call succeeded or failed.
+
+Check the root endpoint:
+
+``` powershell
+Invoke-RestMethod -Method Get -Uri http://localhost:5000/
+```
+
+Insert a document:
 
 ``` powershell
 Invoke-RestMethod -Method Post `
@@ -193,42 +203,45 @@ Invoke-RestMethod -Method Post `
   -Body '{"sampleKey":"sampleValue"}'
 ```
 
-Expected response:
+Expected response (HTTP 201):
 
 ``` json
 {"status":"Data inserted"}
 ```
 
-Retrieve the stored document:
+Retrieve the stored document and confirm it contains the inserted value:
 
 ``` powershell
 Invoke-RestMethod -Method Get -Uri http://localhost:5000/data
 ```
 
-Confirm the response includes the document inserted above.
+The expected list includes `{"sampleKey":"sampleValue"}`. Save the actual
+command output or a screenshot from PowerShell as evidence. A browser response
+from `/` does not verify either `/data` operation.
 
 ## 11. Verify MongoDB persistence
 
-1.  Insert a test document using `POST /data`.
-2.  Confirm it appears using `GET /data`.
-3.  Delete the MongoDB pod:
+1. Insert a uniquely identifiable document using the successful `POST /data`
+   command above (for example, include a timestamp in a `persistenceId` field).
+2. Confirm that exact document appears in `GET /data` and record the output.
+3. Delete the MongoDB pod:
 
 ``` powershell
 kubectl delete pod mongodb-0
 ```
 
-4.  Wait for the StatefulSet to recreate it:
+4. Wait for the StatefulSet to recreate it:
 
 ``` powershell
 kubectl rollout status statefulset/mongodb
 kubectl get pods
 ```
 
-5.  Call `GET /data` again and confirm the original document is still
-    present.
+5. Call `GET /data` again and confirm the same `persistenceId` is still
+   present. Record this second output.
 
-Only mark this test successful if the same record is returned after the
-pod restart.
+Deleting and recreating the pod alone does not verify persistence. Mark this
+test successful only when the record is shown before and after the restart.
 
 ## 12. Horizontal Pod Autoscaler (HPA)
 
@@ -264,13 +277,39 @@ Do not assume that a load command caused scaling. If the CPU does not
 exceed the target or replicas do not increase, investigate and repeat
 with an appropriate sustained load.
 
-### Actual autoscaling results
+### Autoscaling results (live Minikube run, 2026-12-10)
+
+The earlier screenshots are only baseline evidence and do not show this load
+test. In the live cluster, a BusyBox pod repeatedly requested the Flask root
+endpoint. `kubectl describe hpa flask-hpa` recorded successful rescale events
+to 4 and then 5 replicas because CPU utilization was above target, followed
+by rescale events to 4 and then the minimum of 2 when metrics fell below
+target. After stopping a later load run, the HPA reported `0%/70%` and the
+Deployment returned to `2/2` ready replicas. This verifies both scale-up and
+scale-down. The exact peak CPU percentage was not captured; HPA events record
+that it exceeded the 70% target.
 
 | Test phase | Observed CPU utilization | Current replicas | Desired replicas | Result |
 |---|---:|---:|---:|---|
-| Before load | 0% / 70% target | 2 | 2 | Metrics available; no scale-up needed |
-| During sustained load | Not measured yet | 2 | 2 | Pending load test |
-| After load stopped | Not measured yet | 2 | 2 | Pending scale-down test |
+| Before load | 0% / 70% target | 2 | 2 | Metrics available; baseline |
+| During sustained load | Above 70% (HPA event reason); exact peak not captured | 5 | 5 | Scaled from 2 to 4 to 5; maximum reached |
+| After load stopped | Below target; then 0% / 70% | 2 | 2 | Scaled back to minimum; all 2 replicas ready |
+
+The load used for the recorded run was generated inside the cluster. After
+deploying the application, start this pod and watch `kubectl get hpa -w` and
+`kubectl get pods -w` in separate terminals:
+
+``` powershell
+kubectl run hpa-load --image=busybox:1.36 --restart=Never -- sh -c "while true; do wget -q -O- http://flask-service:5000/ > /dev/null; done"
+kubectl describe hpa flask-hpa
+kubectl top pods
+```
+
+Stop the load with `kubectl delete pod hpa-load`, then continue monitoring
+until the HPA returns to 2 replicas. HPA scale-down has a stabilization
+window, so it may take several minutes. Confirm the result with
+`kubectl get hpa flask-hpa` and `kubectl get deployment flask-app`; a load
+command alone is not proof that scaling occurred.
 
 ## 13. DNS resolution inside Kubernetes
 
@@ -346,20 +385,20 @@ Complete or revise these notes to match the resources actually deployed:
 
 | Test | Evidence / command | Actual result |
 |---|---|---|
-| Flask root endpoint | `GET /` | Passed; returned the welcome message and current time |
-| Insert document | `POST /data` | Passed; returned `{"status":"Data inserted"}` |
-| Retrieve documents | `GET /data` | Passed; returned the inserted documents |
-| MongoDB authentication | Flask-to-MongoDB connection | Passed; Flask connected through the Kubernetes Secret credentials |
-| MongoDB persistence | Delete `mongodb-0` and retrieve data | Passed; document count remained 2 after pod recreation |
-| HPA metrics | `kubectl top pods` | Passed; metrics showed Flask pods at `1m CPU` and `32Mi memory` |
-| HPA scale-up | Sustained CPU load | Not completed |
-| HPA scale-down | Stop load and monitor replicas | Not completed |
-| Resource metrics | `kubectl top nodes` and `kubectl top pods` | Passed |
+| Flask root endpoint | Browser at `http://localhost:5000/` | Passed; screenshot shows welcome message and timestamp. |
+| Insert document | PowerShell `POST /data` through port-forward | Passed; returned `Data inserted` (HTTP 201). |
+| Retrieve documents | PowerShell `GET /data` through port-forward | Passed; returned the posted document. |
+| MongoDB authentication | Flask-to-MongoDB request | Passed; successful insert and read used the authenticated connection. |
+| MongoDB persistence | Delete `mongodb-0`, compare a record before and after | Passed; `persistence-check-2026-12-10T05-45-IST` was present before and after pod recreation. |
+| HPA metrics | `kubectl top pods`; `kubectl get hpa` | Passed; metrics available. Observed up to 138m per Flask pod during load; HPA target is 140m (70% of 200m request). |
+| HPA scale-up | BusyBox request loop | Passed; HPA events show 2→4→5 replicas when CPU was above target. |
+| HPA scale-down | Stop load and monitor replicas | Passed; events show 5→4→2. After the subsequent load was stopped, HPA showed `0%/70%` and Deployment `2/2` ready. |
+| Resource metrics | `kubectl top nodes` and `kubectl top pods` | Passed; screenshots and live `kubectl top pods` returned resource metrics. |
 
 **Issues encountered and resolutions:**
 - **Issue:** HPA initially showed `<unknown>` CPU utilization.
 - **Cause:** Metrics-server was not configured and could not verify the Minikube kubelet TLS certificate.
-- **Resolution:** Installed metrics-server and configured `--kubelet-insecure-tls`; `kubectl top pods` and HPA CPU metrics then became available.
+- **Resolution:** The screenshots later show metrics-server installed and numeric HPA metrics available. Record the exact configuration used from the cluster before documenting a specific flag; the screenshots alone do not establish it.
 - **Issue:** The initial local image could not be pulled.
 - **Cause:** The Deployment referenced a placeholder or remote image and did not use the local Minikube image.
 - **Resolution:** Built `flask-mongodb-app:local`, imported it into the Minikube node, set `imagePullPolicy: Never`, and completed the rollout.
