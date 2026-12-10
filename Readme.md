@@ -1,6 +1,5 @@
 # FarAlpha Intern Assignment -- Flask + MongoDB on Kubernetes
 
-> **Status:** The deployed API validates writes, paginates reads, supports per-document operations, and exposes database-aware readiness checks. The Docker image and runtime evidence are refreshed for this implementation.
 
 ## 1. Project overview
 
@@ -19,14 +18,16 @@ Writes accept JSON objects up to 1 MB. List pages default to 25 documents
 and are capped at 100. MongoDB failures return HTTP 503 without exposing
 connection details.
 
-Kubernetes resources used: - Flask Deployment with at least 2
-replicas. - Flask ClusterIP Service, accessed locally using
-`kubectl port-forward`. - MongoDB StatefulSet with authentication
-enabled. - MongoDB ClusterIP Service (internal cluster access only). -
-PersistentVolume (PV) and PersistentVolumeClaim (PVC) for MongoDB
-data. - HorizontalPodAutoscaler (HPA) targeting 70% average CPU
-utilization, with a minimum of 2 and maximum of 5 Flask replicas. -
-Kubernetes Secret for MongoDB credentials.
+Kubernetes resources used:
+
+- Flask Deployment with at least 2 replicas.
+- Flask ClusterIP Service, accessed locally using `kubectl port-forward`.
+- MongoDB StatefulSet with authentication enabled.
+- MongoDB ClusterIP Service for internal cluster access.
+- PersistentVolume (PV) and PersistentVolumeClaim (PVC) for MongoDB data.
+- HorizontalPodAutoscaler (HPA) targeting 70% average CPU utilization, with
+  a minimum of 2 and maximum of 5 Flask replicas.
+- Kubernetes Secret for MongoDB credentials.
 
 ## 2. Architecture
 
@@ -37,7 +38,7 @@ Local machine / Browser / PowerShell
               |
        Flask Kubernetes Service
               |
-       Flask Deployment (2–5 pods)
+       Flask Deployment (2-5 pods)
               |
        MongoDB Service (ClusterIP)
               |
@@ -52,12 +53,12 @@ Flask connects to MongoDB through the Kubernetes Service DNS name
 ## 3. Repository structure
 
 ``` text
-faralpha-kubernetes-assignment/
+flask-mongodb-app/
 ├── app.py
 ├── requirements.txt
 ├── Dockerfile
 ├── .dockerignore
-├── README.md
+├── Readme.md
 ├── kubernetes/
 │   ├── mongodb-secret.yaml.example
 │   ├── mongodb-pv-pvc.yaml
@@ -105,7 +106,6 @@ docker push sahil7250/flask-mongodb-app:v1
 **Deployment image:** `sahil7250/flask-mongodb-app:v1`\
 **Docker image pull policy:** `Always` (pull from Docker Hub during pod startup)\
 **Docker Hub repository:** <https://hub.docker.com/r/sahil7250/flask-mongodb-app>
-**Current image digest:** `sha256:f4d6b9d076de032ceda225384f91f5e3f5418ba4a5333ae6037138b27cead571`
 
 The image runs Gunicorn as an unprivileged user with two workers and four
 threads per worker. Build and push the image again whenever `app.py`,
@@ -164,9 +164,11 @@ kubectl get pvc
 kubectl logs mongodb-0
 ```
 
-Expected checks (confirm with your own output): - MongoDB pod reaches
-`Running` and `1/1 Ready`. - MongoDB PVC reaches `Bound`. - MongoDB
-Service is `ClusterIP`.
+Expected checks (confirm with your own output):
+
+- MongoDB pod reaches `Running` and `1/1 Ready`.
+- MongoDB PVC reaches `Bound`.
+- MongoDB Service is `ClusterIP`.
 
 ## 9. Deploy Flask
 
@@ -321,18 +323,18 @@ Do not assume that a load command caused scaling. If the CPU does not
 exceed the target or replicas do not increase, investigate and repeat
 with an appropriate sustained load.
 
-### Autoscaling evidence status (2026-12-10)
+### Autoscaling evidence status (2026-12-11)
 
-The HPA watch shows CPU reaching `122%/70%` and replicas increasing from 2
-to 3 and then 4. CPU later falls below target and the replica count returns
-to 2. HPA events record successful scale-ups above target, and Deployment
-events show the scale-down from 4 to 2. The watch screenshot includes the
-PowerShell command and Windows taskbar clock.
+The HPA evidence shows CPU reaching above `70%` and replicas increasing from 2
+to 4 and then 5. After the load stops, CPU falls below target and the replica
+count returns to 2. HPA and Deployment events record the rescale operations.
+The supplied captures show the commands, events, final replica count, and
+Windows taskbar clock.
 
 | Test phase | Evidence in supplied captures | Result |
 |---|---|---|
-| Scale-up | HPA watch shows 122% / 70% and replicas rising from 2 to 4 | Shown in the terminal capture |
-| Scale-down | HPA watch returns to 2 replicas; Deployment events show scale-down from 4 to 2 | Shown in the terminal captures |
+| Scale-up | HPA metrics exceed 70%; HPA events show scaling from 2 to 4 and then 5 | Shown in the terminal captures |
+| Scale-down | HPA and Deployment evidence show scale-down to 2 replicas after load stops | Shown in the terminal captures |
 
 The load used for the recorded run was generated inside the cluster. After
 deploying the application, run four BusyBox generators, then watch
@@ -376,8 +378,10 @@ cluster and is not directly exposed as a public external service.
 
 ## 14. Resource requests and limits
 
-The assignment asks for sample requests of 0.2 CPU and 250M memory, and
-limits of 0.5 CPU and 500M memory, for both Flask and MongoDB.
+The assignment asks for requests of 0.2 CPU and 250M memory, and limits
+of 0.5 CPU and 500M memory, for both Flask and MongoDB. The manifests use
+`250Mi` and `500Mi` (mebibytes), which are slightly larger than the
+decimal `250M` and `500M` values in the assignment.
 
 | Resource | Flask/MongoDB request | Flask/MongoDB limit |
 |---|---|---|
@@ -400,7 +404,7 @@ kubectl top pods
 
 ## 15. Design choices
 
-Complete or revise these notes to match the resources actually deployed:
+The following choices match the resources in the Kubernetes manifests:
 
 -   **Flask Deployment:** Deployments manage stateless Flask replicas
     and support rolling updates.
@@ -436,24 +440,26 @@ Complete or revise these notes to match the resources actually deployed:
 | Test | Evidence / command | Actual result |
 |---|---|---|
 | Flask root endpoint | Browser at `http://localhost:5000/` | Passed; screenshot shows welcome message and timestamp. |
-| Insert document | PowerShell `POST /data` through port-forward | Not evidenced by the replacement screenshot; capture the POST response and returned ID. |
-| Retrieve document | PowerShell `GET /data/<id>` | Supplied screenshot shows a successful GET with the document fields. |
+| Insert and retrieve document | `POST /data`, followed by `GET /data/<id>` | Passed; the screenshot shows the inserted ID and the returned document. |
 | MongoDB authentication | Flask-to-MongoDB request | Passed; successful insert and read used the authenticated connection. |
-| MongoDB persistence | Delete `mongodb-0`, compare a record before and after | Not evidenced by the replacement screenshot; capture the same record before and after pod recreation. |
+| MongoDB persistence | Delete `mongodb-0`, wait for it to become Ready, then GET the same ID | Passed; the screenshot shows the same document before and after pod recreation. |
 | Validation | Invalid JSON, oversized limit, and invalid ID requests | Passed; returned HTTP 400. |
 | Per-document operations | GET and DELETE by ID | Passed; GET returned the record, DELETE returned `Data deleted`, and a later GET returned 404. |
 | Health checks | `/health/live` and `/health/ready` | Passed; liveness returned `alive` and MongoDB readiness returned `ready`. |
 | Container user | `kubectl exec deployment/flask-app -- id` | Passed; process runs as unprivileged `uid=999(app)`. |
-| HPA metrics | `kubectl get hpa -w`; `kubectl top pods` | Watch shows CPU peaking at `122%/70%` while replicas increase from 2 to 4; clock is visible. |
-| HPA scale-up | Four BusyBox request generators and HPA watch | Watch shows replicas increase from 2 to 3 and then 4 while CPU is above target. |
-| HPA scale-down | HPA watch and Deployment scale events | Watch returns to 2 replicas; Deployment events record scale-down from 4 to 2. |
+| HPA metrics | `kubectl get hpa -w`; `kubectl top pods` | Captures show CPU above the 70% target during scale-up and below target after load stops. |
+| HPA scale-up | Four BusyBox request generators and HPA events | Events show replicas increasing from 2 to 4 and then 5 while CPU is above target. |
+| HPA scale-down | HPA and Deployment scale events | Events show scale-down to 2 replicas after load stops. |
 | Resource metrics | `kubectl top nodes` and `kubectl top pods` | Passed; screenshots and live `kubectl top pods` returned resource metrics. |
 
 Evidence screenshots:
 
 - [Docker Hub image rollout](Screenshots/dockerhub-image-rollout.png)
+- [API POST, GET, and MongoDB persistence after pod restart](Screenshots/api-post-get-mongodb-persistence.png)
 - [API GET record](Screenshots/api-get-record.png)
 - [Flask pod watch during scale-up](Screenshots/hpa-scale-up-watch.png)
+- [HPA scale-up and scale-down summary](Screenshots/hpa-scale-down-evidence.png)
+- [Deployment and HPA status summary](Screenshots/deployment-hpa-summary.png)
 - [HPA scale-up events](Screenshots/hpa-rescale-events.png)
 - [Deployment scale-up and scale-down events](Screenshots/deployment-rescale-events.png)
 - [HPA final state after load stopped](Screenshots/hpa-scale-down-final.png)
