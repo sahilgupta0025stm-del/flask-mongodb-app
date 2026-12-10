@@ -41,13 +41,19 @@ spec:
               memory: "500Mi"
           readinessProbe:
             httpGet:
-              path: /
+              path: /health/ready
               port: 5000
             initialDelaySeconds: 5
             periodSeconds: 10
           livenessProbe:
             httpGet:
-              path: /
+              path: /health/live
               port: 5000
             initialDelaySeconds: 15
             periodSeconds: 20
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: 5000
+            periodSeconds: 5
+            failureThreshold: 12

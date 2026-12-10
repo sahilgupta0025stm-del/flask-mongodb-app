@@ -1,16 +1,23 @@
 # FarAlpha Intern Assignment -- Flask + MongoDB on Kubernetes
 
-> **Status:** Deployment uses the published Docker Hub image. API, persistence, and HPA results are recorded with new terminal screenshots in `Screenshots/`.
+> **Status:** The deployed API validates writes, paginates reads, supports per-document operations, and exposes database-aware readiness checks. The Docker image and runtime evidence are refreshed for this implementation.
 
 ## 1. Project overview
 
 This project deploys a Python Flask application connected to MongoDB on
 a local Kubernetes cluster using Minikube.
 
-The Flask application provides: - `GET /` -- returns a welcome message
-with the current date and time. - `POST /data` -- inserts a JSON
-document into MongoDB. - `GET /data` -- retrieves documents stored in
-MongoDB.
+The Flask API provides:
+
+- `GET /` -- returns a welcome message and UTC timestamp.
+- `POST /data` -- validates and inserts one JSON object, returning its MongoDB ID.
+- `GET /data?limit=25&offset=0` -- returns a bounded page and total count.
+- `GET /data/<id>` and `DELETE /data/<id>` -- read or remove one document.
+- `GET /health/live` and `GET /health/ready` -- separate process liveness from MongoDB readiness.
+
+Writes accept JSON objects up to 1 MB. List pages default to 25 documents
+and are capped at 100. MongoDB failures return HTTP 503 without exposing
+connection details.
 
 Kubernetes resources used: - Flask Deployment with at least 2
 replicas. - Flask ClusterIP Service, accessed locally using
@@ -98,6 +105,11 @@ docker push sahil7250/flask-mongodb-app:v1
 **Deployment image:** `sahil7250/flask-mongodb-app:v1`\
 **Docker image pull policy:** `Always` (pull from Docker Hub during pod startup)\
 **Docker Hub repository:** <https://hub.docker.com/r/sahil7250/flask-mongodb-app>
+**Current image digest:** `sha256:f4d6b9d076de032ceda225384f91f5e3f5418ba4a5333ae6037138b27cead571`
+
+The image runs Gunicorn as an unprivileged user with two workers and four
+threads per worker. Build and push the image again whenever `app.py`,
+`requirements.txt`, or the Dockerfile changes.
 
 ## 6. Start Minikube
 
@@ -170,6 +182,11 @@ kubectl get services
 
 The Flask Deployment should have at least 2 replicas.
 
+Kubernetes uses `/health/live` for startup and liveness checks. Readiness
+uses `/health/ready`, which returns ready only after MongoDB answers a ping.
+The liveness endpoint stays independent of MongoDB, so a database outage does
+not make Kubernetes restart healthy Flask processes.
+
 Access the app locally:
 
 ``` powershell
@@ -194,27 +211,57 @@ Invoke-RestMethod -Method Get -Uri http://localhost:5000/
 Insert a document:
 
 ``` powershell
-Invoke-RestMethod -Method Post `
+$inserted = Invoke-RestMethod -Method Post `
   -Uri http://localhost:5000/data `
   -ContentType "application/json" `
   -Body '{"sampleKey":"sampleValue"}'
+$inserted
+$id = $inserted.id
 ```
 
-Expected response (HTTP 201):
+Expected response (HTTP 201; the returned ID can be used for single-record
+read and delete requests):
 
 ``` json
-{"status":"Data inserted"}
+{"id":"65f...","status":"Data inserted"}
 ```
 
 Retrieve the stored document and confirm it contains the inserted value:
 
 ``` powershell
-Invoke-RestMethod -Method Get -Uri http://localhost:5000/data
+$page = Invoke-RestMethod -Method Get -Uri "http://localhost:5000/data?limit=25&offset=0"
+$page | ConvertTo-Json -Depth 5
 ```
 
-The expected list includes `{"sampleKey":"sampleValue"}`. Save the actual
-command output or a screenshot from PowerShell as evidence. A browser response
-from `/` does not verify either `/data` operation.
+The response is a page object; `items` includes the inserted document and its
+`id`, while `limit`, `offset`, and `total` describe the page:
+
+``` json
+{"items":[{"id":"65f...","sampleKey":"sampleValue"}],"limit":25,"offset":0,"total":1}
+```
+
+Read one document by its returned ID:
+
+``` powershell
+Invoke-RestMethod -Method Get -Uri "http://localhost:5000/data/$id"
+```
+
+Delete one document by ID:
+
+``` powershell
+Invoke-RestMethod -Method Delete -Uri "http://localhost:5000/data/$id"
+```
+
+The API rejects non-object JSON, invalid pagination, and payloads over 1 MB
+with client errors. Database failures return HTTP 503 without returning
+connection details to the caller.
+
+Check liveness and database readiness directly:
+
+``` powershell
+Invoke-RestMethod -Method Get -Uri http://localhost:5000/health/live
+Invoke-RestMethod -Method Get -Uri http://localhost:5000/health/ready
+```
 
 ## 11. Verify MongoDB persistence
 
@@ -276,18 +323,18 @@ with an appropriate sustained load.
 
 ### Autoscaling results (live Minikube run, 2026-12-10)
 
-Four in-cluster request generators sent concurrent requests to the Flask
-Service. The live HPA watch showed `102%/70%` (205m against a 200m CPU
-request) while replicas increased from 2 to 3; the HPA event log records a
-further increase to 4. After the generators were stopped and the scale-down
-stabilization window elapsed, the HPA returned to 2 replicas at `0%/70%`.
-The screenshots in `Screenshots/` show these outputs with the system clock.
+Four in-cluster request generators sent eight concurrent requests each to
+the Flask Service. On the rebuilt image, the live HPA watch showed CPU reach
+`166%/70%` and replicas increase from 2 to 3, then 5. After the generators
+were stopped and the scale-down stabilization window elapsed, the HPA
+returned to 2 replicas with CPU at `1%/70%`. The screenshots in
+`Screenshots/` show these outputs with the system clock.
 
 | Test phase | Observed CPU utilization | Current replicas | Desired replicas | Result |
 |---|---:|---:|---:|---|
 | Before load | 0% / 70% target | 2 | 2 | Metrics available; baseline |
-| During sustained load | 102% / 70% target (205m / 200m request) | 2 to 3, then 4 | 3, then 4 | Above target; scale-up recorded |
-| After load stopped | 0% / 70% target | 2 | 2 | All 2 replicas ready |
+| During sustained load | 166% / 70% target | 2 to 3, then 5 | 3, then 5 | Above target; scale-up recorded |
+| After load stopped | 1% / 70% target | 2 | 2 | All 2 replicas ready |
 
 The load used for the recorded run was generated inside the cluster. After
 deploying the application, run four BusyBox generators, then watch
@@ -372,6 +419,13 @@ Complete or revise these notes to match the resources actually deployed:
     code and passes them to the workload at runtime.
 -   **HPA:** Adjusts the number of Flask replicas based on observed CPU
     utilization, within the configured minimum and maximum.
+-   **Request validation:** Rejects malformed, non-object, or oversized JSON
+    before it reaches MongoDB.
+-   **Pagination and IDs:** Gives clients a stable page size and document IDs
+    so they can fetch or delete one record without loading the whole collection.
+-   **Health probes:** Liveness checks Flask alone; readiness checks MongoDB
+    with a ping so Kubernetes only routes traffic to a ready replica.
+-   **Non-root container:** Gunicorn runs as an unprivileged `app` user.
 
 **Alternatives considered:**  
 - A regular Deployment was not used for MongoDB because a StatefulSet provides stable Pod identity and is better suited to a stateful database.  
@@ -387,10 +441,14 @@ Complete or revise these notes to match the resources actually deployed:
 | Insert document | PowerShell `POST /data` through port-forward | Passed; returned `Data inserted` (HTTP 201). |
 | Retrieve documents | PowerShell `GET /data` through port-forward | Passed; returned the posted document. |
 | MongoDB authentication | Flask-to-MongoDB request | Passed; successful insert and read used the authenticated connection. |
-| MongoDB persistence | Delete `mongodb-0`, compare a record before and after | Passed; `review-evidence-2026-12-10-1022` appeared before and after pod recreation. |
-| HPA metrics | `kubectl get hpa`; `kubectl top pods` | Passed; observed `102%/70%` (205m/200m request) under load. |
-| HPA scale-up | Four BusyBox request generators and `kubectl get hpa -w` | Passed; watch showed replicas increase from 2 to 3 above target; HPA events recorded scaling to 4. |
-| HPA scale-down | Stop all generators and monitor replicas | Passed; HPA events recorded scaling down to 2; final Deployment was 2/2 ready at `0%/70%`. |
+| MongoDB persistence | Delete `mongodb-0`, compare a record before and after | Passed; `review-v2-20261210-194826` remained available by ID after pod recreation. |
+| Validation | Invalid JSON, oversized limit, and invalid ID requests | Passed; returned HTTP 400. |
+| Per-document operations | GET and DELETE by ID | Passed; GET returned the record, DELETE returned `Data deleted`, and a later GET returned 404. |
+| Health checks | `/health/live` and `/health/ready` | Passed; liveness returned `alive` and MongoDB readiness returned `ready`. |
+| Container user | `kubectl exec deployment/flask-app -- id` | Passed; process runs as unprivileged `uid=999(app)`. |
+| HPA metrics | `kubectl get hpa`; `kubectl top pods` | Passed; observed `166%/70%` while loaded, with 200m CPU requests. |
+| HPA scale-up | Four BusyBox request generators and `kubectl get hpa -w` | Passed; watch showed replicas increase from 2 to 3 and then 5 above target. |
+| HPA scale-down | Stop all generators and monitor replicas | Passed; HPA events recorded scaling down to 2; final Deployment was 2/2 ready at `1%/70%`. |
 | Resource metrics | `kubectl top nodes` and `kubectl top pods` | Passed; screenshots and live `kubectl top pods` returned resource metrics. |
 
 Evidence screenshots:
