@@ -323,18 +323,16 @@ with an appropriate sustained load.
 
 ### Autoscaling evidence status (2026-12-10)
 
-The supplied HPA watch shows CPU reaching `102%/70%` and replicas increasing
-from 2 to 3 and then 4. HPA events record successful resizes above target;
-Deployment events show a later scale-down from 4 to 2, and the final HPA
-capture shows 2 replicas. The watch image includes explanatory text and
-placeholders around the terminal commands, and the supplied screenshot crops
-do not show the system clock. Recapture the watch as a plain terminal
-screenshot with the clock visible to meet the reviewer's evidence format.
+The HPA watch shows CPU reaching `122%/70%` and replicas increasing from 2
+to 3 and then 4. CPU later falls below target and the replica count returns
+to 2. HPA events record successful scale-ups above target, and Deployment
+events show the scale-down from 4 to 2. The watch screenshot includes the
+PowerShell command and Windows taskbar clock.
 
 | Test phase | Evidence in supplied captures | Result |
 |---|---|---|
-| Scale-up | HPA watch shows 102% / 70% and replicas rising from 2 to 4 | Scale-up visible; recapture as a plain terminal screenshot with clock |
-| Scale-down | Deployment events show scale-down from 4 to 2; final HPA shows 2 replicas | Scale-down visible; recapture with clock if required |
+| Scale-up | HPA watch shows 122% / 70% and replicas rising from 2 to 4 | Shown in the terminal capture |
+| Scale-down | HPA watch returns to 2 replicas; Deployment events show scale-down from 4 to 2 | Shown in the terminal captures |
 
 The load used for the recorded run was generated inside the cluster. After
 deploying the application, run four BusyBox generators, then watch
@@ -446,9 +444,9 @@ Complete or revise these notes to match the resources actually deployed:
 | Per-document operations | GET and DELETE by ID | Passed; GET returned the record, DELETE returned `Data deleted`, and a later GET returned 404. |
 | Health checks | `/health/live` and `/health/ready` | Passed; liveness returned `alive` and MongoDB readiness returned `ready`. |
 | Container user | `kubectl exec deployment/flask-app -- id` | Passed; process runs as unprivileged `uid=999(app)`. |
-| HPA metrics | `kubectl get hpa -w`; `kubectl top pods` | Supplied watch shows `102%/70%` and replicas rising above 2; recapture without annotations and with the system clock visible. |
-| HPA scale-up | Four BusyBox request generators and HPA watch | Supplied watch shows replicas increase from 2 to 4 while CPU is above target. |
-| HPA scale-down | Deployment events and final `kubectl get hpa` | Supplied captures show scale-down from 4 to 2 and final 2 replicas. |
+| HPA metrics | `kubectl get hpa -w`; `kubectl top pods` | Watch shows CPU peaking at `122%/70%` while replicas increase from 2 to 4; clock is visible. |
+| HPA scale-up | Four BusyBox request generators and HPA watch | Watch shows replicas increase from 2 to 3 and then 4 while CPU is above target. |
+| HPA scale-down | HPA watch and Deployment scale events | Watch returns to 2 replicas; Deployment events record scale-down from 4 to 2. |
 | Resource metrics | `kubectl top nodes` and `kubectl top pods` | Passed; screenshots and live `kubectl top pods` returned resource metrics. |
 
 Evidence screenshots:
